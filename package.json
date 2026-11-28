@@ -1,0 +1,8 @@
+{
+  "name": "shop-api",
+  "version": "1.0.0",
+  "description": "Small ShopApp-compatible API (Node + SQLite) for the e_commerce-app Flutter client",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node test.js" },
+  "engines": { "node": ">=22.13" }
+}
