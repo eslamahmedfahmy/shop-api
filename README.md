@@ -7,6 +7,8 @@ It mimics the response shapes of the old `student.valuxapps.com` ShopApp API, so
 - Seeds 5 categories, 3 banners and 12 products on first start.
 - Product, category and banner photos are served by the API itself (see [CREDITS.md](CREDITS.md)).
 
+Companion Flutter app: [eslamahmedfahmy/e_commerce-app](https://github.com/eslamahmedfahmy/e_commerce-app)
+
 Live demo (free tier, see caveats below): https://shop-api-rtk0.onrender.com/
 
 ## Quick start
