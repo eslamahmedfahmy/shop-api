@@ -1,5 +1,9 @@
 const http = require('node:http');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const PAY = { 1: 'Cash', 2: 'Online payment' };
+const payName = (v) => PAY[v] || String(v || 'Cash');
 const db = require('./db');
 
 const ok = (data, message = null) => ({ status: true, message, data });
@@ -16,13 +20,12 @@ function readBody(req) {
     req.on('end', () => { try { resolve(b ? JSON.parse(b) : {}); } catch { resolve({}); } });
   });
 }
-const svg = (label, color) => `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="${color}"/><text x="200" y="210" font-family="sans-serif" font-size="30" fill="#fff" text-anchor="middle">${label.replace(/[<&>]/g, '')}</text></svg>`;
 
 function productJson(p, uid, base) {
   const fav = uid ? !!db.prepare('SELECT 1 FROM favorites WHERE user_id=? AND product_id=?').get(uid, p.id) : false;
   const cart = uid ? !!db.prepare('SELECT 1 FROM carts WHERE user_id=? AND product_id=?').get(uid, p.id) : false;
   const discount = p.old_price > p.price ? Math.round(((p.old_price - p.price) / p.old_price) * 100) : 0;
-  return { id: p.id, price: p.price, old_price: p.old_price, discount, image: `${base}/images/product/${p.id}.svg`, name: p.name, description: p.description, images: [`${base}/images/product/${p.id}.svg`], in_favorites: fav, in_cart: cart };
+  return { id: p.id, price: p.price, old_price: p.old_price, discount, image: `${base}/images/product-${p.id}.png`, name: p.name, description: p.description, images: [`${base}/images/product-${p.id}.png`], in_favorites: fav, in_cart: cart };
 }
 function userJson(u, token) {
   return { id: u.id, name: u.name, email: u.email, phone: u.phone, image: u.image || `https://ui-avatars.com/api/?name=${encodeURIComponent(u.name)}`, points: u.points, credit: u.credit, token };
@@ -42,17 +45,11 @@ async function route(req, res) {
   const p = url.pathname.replace(/\/+$/, '');
   let m;
   if (p === '' || p === '/') return send(res, 200, { status: true, message: 'shop-api running' });
-  if ((m = p.match(/^\/images\/product\/(\d+)\.svg$/))) {
-    const pr = db.prepare('SELECT * FROM products WHERE id=?').get(+m[1]);
-    return send(res, 200, svg(pr ? pr.name : 'Item', pr ? pr.color : '#888'), 'image/svg+xml');
-  }
-  if ((m = p.match(/^\/images\/banner\/(\d+)\.svg$/))) {
-    const b = db.prepare('SELECT * FROM banners WHERE id=?').get(+m[1]);
-    return send(res, 200, svg(b ? b.title : 'Banner', b ? b.color : '#888'), 'image/svg+xml');
-  }
-  if ((m = p.match(/^\/images\/category\/(\d+)\.svg$/))) {
-    const c = db.prepare('SELECT * FROM categories WHERE id=?').get(+m[1]);
-    return send(res, 200, svg(c ? c.name : 'Category', '#495057'), 'image/svg+xml');
+  if ((m = p.match(/^\/images\/((?:product|banner|category)-\d+)\.png$/))) {
+    const f = path.join(__dirname, 'public', 'images', m[1] + '.png');
+    if (!fs.existsSync(f)) return send(res, 404, fail('Not found'));
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=86400' });
+    return res.end(fs.readFileSync(f));
   }
   if (!p.startsWith('/api/')) return send(res, 404, fail('Not found'));
   const r = p.slice(4);
@@ -84,12 +81,12 @@ async function route(req, res) {
   const need = () => { if (!uid) { send(res, 401, fail('Unauthenticated')); return false; } return true; };
 
   if (req.method === 'GET' && r === '/home') {
-    const banners = db.prepare('SELECT * FROM banners').all().map((b) => ({ id: b.id, image: `${base}/images/banner/${b.id}.svg` }));
+    const banners = db.prepare('SELECT * FROM banners').all().map((b) => ({ id: b.id, image: `${base}/images/banner-${b.id}.png` }));
     const products = db.prepare('SELECT * FROM products ORDER BY id').all().map((x) => productJson(x, uid, base));
     return send(res, 200, ok({ banners, products, ad: '' }));
   }
   if (req.method === 'GET' && r === '/categories') {
-    const cats = db.prepare('SELECT * FROM categories').all().map((c) => ({ id: c.id, name: c.name, image: `${base}/images/category/${c.id}.svg` }));
+    const cats = db.prepare('SELECT * FROM categories').all().map((c) => ({ id: c.id, name: c.name, image: `${base}/images/category-${c.id}.png` }));
     return send(res, 200, ok(page(cats)));
   }
   if (req.method === 'GET' && (m = r.match(/^\/categories\/(\d+)$/))) {
@@ -164,7 +161,7 @@ async function route(req, res) {
       const vat = 0; const total = cart.total;
       const info = db.prepare("INSERT INTO orders(user_id,payment_method,cost,vat,discount,points,total,date) VALUES(?,?,?,?,0,0,?,?)").run(uid, body.payment_method || 1, cart.sub_total, vat, total, new Date().toISOString().slice(0, 10));
       db.prepare('DELETE FROM carts WHERE user_id=?').run(uid);
-      return send(res, 200, ok({ payment_method: body.payment_method || 1, cost: cart.sub_total, vat, discount: 0, points: 0, total, id: Number(info.lastInsertRowid) }, 'Order added successfully'));
+      return send(res, 200, ok({ payment_method: payName(body.payment_method || 1), cost: cart.sub_total, vat, discount: 0, points: 0, total, id: Number(info.lastInsertRowid) }, 'Order added successfully'));
     }
     if (req.method === 'GET') {
       const rows = db.prepare('SELECT * FROM orders WHERE user_id=? ORDER BY id DESC').all(uid);
@@ -175,7 +172,7 @@ async function route(req, res) {
     db.prepare("UPDATE orders SET status='Cancelled' WHERE id=? AND user_id=?").run(+m[1], uid);
     const o = db.prepare('SELECT * FROM orders WHERE id=? AND user_id=?').get(+m[1], uid);
     if (!o) return send(res, 200, fail('Order not found'));
-    return send(res, 200, ok({ id: o.id, cost: o.cost, vat: o.vat, discount: o.discount, points: o.points, total: o.total, payment_method: o.payment_method, status: o.status }, 'Order cancelled'));
+    return send(res, 200, ok({ id: o.id, cost: o.cost, vat: o.vat, discount: o.discount, points: o.points, total: o.total, payment_method: payName(o.payment_method), status: o.status }, 'Order cancelled'));
   }
   if (req.method === 'POST' && r === '/complaints') {
     const info = db.prepare('INSERT INTO complaints(user_id,name,phone,email,message) VALUES(?,?,?,?,?)').run(uid, body.name || '', body.phone || '', body.email || '', body.message || '');
