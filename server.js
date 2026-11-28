@@ -25,7 +25,7 @@ function productJson(p, uid, base) {
   const fav = uid ? !!db.prepare('SELECT 1 FROM favorites WHERE user_id=? AND product_id=?').get(uid, p.id) : false;
   const cart = uid ? !!db.prepare('SELECT 1 FROM carts WHERE user_id=? AND product_id=?').get(uid, p.id) : false;
   const discount = p.old_price > p.price ? Math.round(((p.old_price - p.price) / p.old_price) * 100) : 0;
-  return { id: p.id, price: p.price, old_price: p.old_price, discount, image: `${base}/images/product-${p.id}.png`, name: p.name, description: p.description, images: [`${base}/images/product-${p.id}.png`], in_favorites: fav, in_cart: cart };
+  return { id: p.id, price: p.price, old_price: p.old_price, discount, image: `${base}/images/product-${p.id}.jpg`, name: p.name, description: p.description, images: [`${base}/images/product-${p.id}.jpg`], in_favorites: fav, in_cart: cart };
 }
 function userJson(u, token) {
   return { id: u.id, name: u.name, email: u.email, phone: u.phone, image: u.image || `https://ui-avatars.com/api/?name=${encodeURIComponent(u.name)}`, points: u.points, credit: u.credit, token };
@@ -45,10 +45,10 @@ async function route(req, res) {
   const p = url.pathname.replace(/\/+$/, '');
   let m;
   if (p === '' || p === '/') return send(res, 200, { status: true, message: 'shop-api running' });
-  if ((m = p.match(/^\/images\/((?:product|banner|category)-\d+)\.png$/))) {
-    const f = path.join(__dirname, 'public', 'images', m[1] + '.png');
+  if ((m = p.match(/^\/images\/((?:product|banner|category)-\d+)\.jpg$/))) {
+    const f = path.join(__dirname, 'public', 'images', m[1] + '.jpg');
     if (!fs.existsSync(f)) return send(res, 404, fail('Not found'));
-    res.writeHead(200, { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=86400' });
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=86400' });
     return res.end(fs.readFileSync(f));
   }
   if (!p.startsWith('/api/')) return send(res, 404, fail('Not found'));
@@ -81,12 +81,12 @@ async function route(req, res) {
   const need = () => { if (!uid) { send(res, 401, fail('Unauthenticated')); return false; } return true; };
 
   if (req.method === 'GET' && r === '/home') {
-    const banners = db.prepare('SELECT * FROM banners').all().map((b) => ({ id: b.id, image: `${base}/images/banner-${b.id}.png` }));
+    const banners = db.prepare('SELECT * FROM banners').all().map((b) => ({ id: b.id, image: `${base}/images/banner-${b.id}.jpg` }));
     const products = db.prepare('SELECT * FROM products ORDER BY id').all().map((x) => productJson(x, uid, base));
     return send(res, 200, ok({ banners, products, ad: '' }));
   }
   if (req.method === 'GET' && r === '/categories') {
-    const cats = db.prepare('SELECT * FROM categories').all().map((c) => ({ id: c.id, name: c.name, image: `${base}/images/category-${c.id}.png` }));
+    const cats = db.prepare('SELECT * FROM categories').all().map((c) => ({ id: c.id, name: c.name, image: `${base}/images/category-${c.id}.jpg` }));
     return send(res, 200, ok(page(cats)));
   }
   if (req.method === 'GET' && (m = r.match(/^\/categories\/(\d+)$/))) {

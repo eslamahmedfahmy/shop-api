@@ -28,8 +28,8 @@ if (db.prepare('SELECT COUNT(*) c FROM categories').get().c === 0) {
     [3, 'Running Shoes', 'Lightweight running shoes with breathable mesh.', 1400, 1800],
     [4, 'Desk Lamp', 'LED desk lamp with three brightness levels.', 350, 400],
     [4, 'Floor Lamp', 'Tall floor lamp with warm light.', 800, 800],
-    [5, 'Clean Code', 'A handbook of agile software craftsmanship.', 600, 650],
-    [5, 'Dart in Action', 'Learn Dart and Flutter step by step.', 500, 500],
+    [5, 'The C Programming Language', 'The classic C book by Kernighan and Ritchie, 2nd edition.', 600, 650],
+    [5, 'Natural Language Processing with Python', 'Analyzing text with the Natural Language Toolkit.', 500, 500],
     [1, 'Power Bank 20000mAh', 'Fast charging power bank with two USB ports.', 650, 800],
   ];
   const cols = ['#4263eb', '#f76707', '#37b24d', '#ae3ec9', '#1098ad', '#e03131'];

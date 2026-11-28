@@ -25,8 +25,8 @@ server.listen(0, async () => {
   assert((await call('GET', '/carts', null, tok)).data.cart_items.length === 0);
   assert((await call('GET', '/orders', null, tok)).data.data.length === 1);
   r = await call('GET', `/orders/${oid}/cancel`, null, tok); assert(r.data.status === 'Cancelled' && typeof r.data.payment_method === 'string');
-  const img = await fetch(base.replace('/api','') + '/images/product-1.png'); assert(img.status === 200 && img.headers.get('content-type') === 'image/png');
-  assert((await call('GET', '/home')).data.products[0].image.endsWith('.png'));
+  const img = await fetch(base.replace('/api','') + '/images/product-1.jpg'); assert(img.status === 200 && img.headers.get('content-type') === 'image/jpeg');
+  assert((await call('GET', '/home')).data.products[0].image.endsWith('.jpg'));
   assert((await call('POST', '/complaints', { name: 'a', message: 'm' }, tok)).data.id);
   assert((await call('GET', '/profile', null, tok)).data.email === 't@t.com');
   assert((await fetch(base + '/carts')).status === 401);

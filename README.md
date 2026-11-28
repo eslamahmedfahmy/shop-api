@@ -5,7 +5,7 @@ e_commerce-app Flutter client only needs a new base URL.
 
 - Zero dependencies. Needs Node >= 22.13 (uses built-in `node:sqlite`).
 - Run: `npm start` (PORT, DB_PATH, PUBLIC_URL optional). Test: `npm test`.
-- Seeds 5 categories, 3 banners, 12 products on first start. Images are generated PNGs in public/images (tools/gen_images.py).
+- Seeds 5 categories, 3 banners, 12 products on first start. Images are real CC/public-domain photos in public/images, see CREDITS.md.
 - Auth: `POST /api/register`, `POST /api/login` return `data.token`; send it raw in the `Authorization` header.
 - Endpoints: home, categories, categories/:id, products/:id, products/search, favorites (GET/POST toggle),
   carts (GET/POST toggle), carts/:cartItemId (PUT/DELETE), orders (GET/POST), orders/:id/cancel,
