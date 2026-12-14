@@ -5,7 +5,7 @@ const db = new DatabaseSync(path);
 db.exec(`
 PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT, email TEXT UNIQUE, phone TEXT, pass TEXT, salt TEXT, image TEXT DEFAULT '', points INTEGER DEFAULT 0, credit INTEGER DEFAULT 0);
-CREATE TABLE IF NOT EXISTS tokens(token TEXT PRIMARY KEY, user_id INTEGER);
+CREATE TABLE IF NOT EXISTS tokens(token TEXT PRIMARY KEY, user_id INTEGER, issued_at TEXT);
 CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS banners(id INTEGER PRIMARY KEY, title TEXT, color TEXT);
 CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY, category_id INTEGER, name TEXT, description TEXT, price REAL, old_price REAL, color TEXT);
@@ -14,6 +14,11 @@ CREATE TABLE IF NOT EXISTS carts(id INTEGER PRIMARY KEY, user_id INTEGER, produc
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, user_id INTEGER, payment_method INTEGER, cost REAL, vat REAL, discount REAL, points REAL, total REAL, status TEXT DEFAULT 'New', date TEXT);
 CREATE TABLE IF NOT EXISTS complaints(id INTEGER PRIMARY KEY, user_id INTEGER, name TEXT, phone TEXT, email TEXT, message TEXT);
 `);
+// Older databases were created without issued_at; add it in place so an
+// existing data.sqlite keeps working.
+const tokenColumns = db.prepare('PRAGMA table_info(tokens)').all().map((c) => c.name);
+if (!tokenColumns.includes('issued_at')) db.exec('ALTER TABLE tokens ADD COLUMN issued_at TEXT');
+
 if (db.prepare('SELECT COUNT(*) c FROM categories').get().c === 0) {
   const cats = ['Electronics', 'Clothes', 'Sports', 'Lighting', 'Books'];
   cats.forEach((n, i) => db.prepare('INSERT INTO categories(id,name) VALUES(?,?)').run(i + 1, n));
