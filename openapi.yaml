@@ -104,9 +104,26 @@ paths:
           content:
             application/json:
               example: { status: true, message: shop-api running, data: null }
+  /health:
+    get:
+      summary: Health check (also served at /api/health)
+      description: Reports the process uptime and whether the SQLite database answers. 503 when the database query fails.
+      tags: [catalog]
+      responses:
+        '200':
+          description: The service and its database are up.
+          content:
+            application/json:
+              example: { status: true, message: null, data: { status: ok, db: ok, uptime_seconds: 42, time: '2026-12-14T13:23:44.000Z' } }
+        '503':
+          description: The database did not answer.
+          content:
+            application/json:
+              example: { status: true, message: null, data: { status: degraded, db: error, uptime_seconds: 42, time: '2026-12-14T13:23:44.000Z' } }
   /images/{name}.jpg:
     get:
       summary: Seed image (product, banner or category)
+      description: Served from an in-memory cache that is refreshed when the file's size or mtime changes.
       tags: [catalog]
       parameters:
         - in: path

@@ -9,10 +9,46 @@ const { createLimiter, LOGIN_PER_KEY, LOGIN_PER_IP, REGISTER_PER_IP } = require(
 
 const limiter = createLimiter();
 
+// One request id per request: reuse the caller's when it looks like an id, so a
+// client or proxy can follow one request through the log.
+const LOG_REQUESTS = process.env.LOG_REQUESTS !== '0';
+const requestId = (req) => {
+  const incoming = String(req.headers['x-request-id'] || '').trim();
+  return /^[A-Za-z0-9._-]{1,100}$/.test(incoming) ? incoming : crypto.randomUUID();
+};
+
+// Product images are small and never change between deploys, so keep the bytes
+// in memory instead of reading the file for every request. The stat check keeps
+// a replaced file from being served stale.
+const IMAGE_CACHE_LIMIT = Number(process.env.IMAGE_CACHE_LIMIT || 64);
+const imageCache = new Map();
+function readImage(file) {
+  const st = fs.statSync(file);
+  const hit = imageCache.get(file);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.buf;
+  const buf = fs.readFileSync(file);
+  if (imageCache.size >= IMAGE_CACHE_LIMIT) imageCache.delete(imageCache.keys().next().value);
+  imageCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, buf });
+  return buf;
+}
+
 // Tokens live long enough that ordinary use never notices them expiring, but
 // they are not permanent: a leaked token stops working eventually, and a user
 // gets one live token instead of one per sign-in.
 const TOKEN_TTL_DAYS = Number(process.env.TOKEN_TTL_DAYS || 90);
+// Sign-in replaces the previous token, so a user normally holds one row. The cap
+// is the guard for that table: however tokens get created, no user can pile up
+// more than this many live ones.
+const MAX_TOKENS_PER_USER = Number(process.env.MAX_TOKENS_PER_USER || 5);
+function pruneUserTokens(userId) {
+  const rows = db.prepare('SELECT token, issued_at FROM tokens WHERE user_id=? ORDER BY issued_at DESC, rowid DESC').all(userId);
+  const keep = [];
+  for (const row of rows) {
+    if (keep.length < MAX_TOKENS_PER_USER && !tokenExpired(row.issued_at)) keep.push(row.token);
+    else db.prepare('DELETE FROM tokens WHERE token=?').run(row.token);
+  }
+  return keep.length;
+}
 const tokenExpired = (issuedAt) => {
   if (!issuedAt) return false; // rows written before issued_at existed
   const age = Date.now() - Date.parse(issuedAt);
@@ -22,6 +58,7 @@ function issueToken(userId) {
   db.prepare('DELETE FROM tokens WHERE user_id=?').run(userId);
   const token = crypto.randomBytes(32).toString('hex');
   db.prepare('INSERT INTO tokens(token,user_id,issued_at) VALUES(?,?,?)').run(token, userId, new Date().toISOString());
+  pruneUserTokens(userId);
   return token;
 }
 const clientIp = (req) => (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
@@ -33,9 +70,21 @@ const tooMany = (res, retryAfter) => {
 const ok = (data, message = null) => ({ status: true, message, data });
 const fail = (message) => ({ status: false, message, data: null });
 const hash = (p, s) => crypto.scryptSync(p, s, 32).toString('hex');
+// Compare the derived hashes without leaking where they differ. timingSafeEqual
+// throws on unequal lengths, so the length check comes first.
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a || ''), 'utf8');
+  const y = Buffer.from(String(b || ''), 'utf8');
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+const passwordMatches = (user, password) => Boolean(user && user.salt) && safeEqual(hash(String(password || ''), user.salt), user.pass);
 
+const CORS_HEADERS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS' };
+function writeHead(res, code, headers = {}) {
+  res.writeHead(code, { ...CORS_HEADERS, ...(res.requestId ? { 'X-Request-Id': res.requestId } : {}), ...headers });
+}
 function send(res, code, body, type = 'application/json') {
-  res.writeHead(code, { 'Content-Type': type + '; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS' });
+  writeHead(res, code, { 'Content-Type': type + '; charset=utf-8' });
   res.end(typeof body === 'string' ? body : JSON.stringify(body));
 }
 function readBody(req) {
@@ -69,11 +118,22 @@ async function route(req, res) {
   const p = url.pathname.replace(/\/+$/, '');
   let m;
   if (p === '' || p === '/') return send(res, 200, { status: true, message: 'shop-api running' });
+  if (req.method === 'GET' && (p === '/health' || p === '/api/health')) {
+    let dbOk = true;
+    try { db.prepare('SELECT 1 AS ok').get(); } catch { dbOk = false; }
+    return send(res, dbOk ? 200 : 503, ok({
+      status: dbOk ? 'ok' : 'degraded',
+      db: dbOk ? 'ok' : 'error',
+      uptime_seconds: Math.round(process.uptime()),
+      time: new Date().toISOString(),
+    }));
+  }
   if ((m = p.match(/^\/images\/((?:product|banner|category)-\d+)\.jpg$/))) {
     const f = path.join(__dirname, 'public', 'images', m[1] + '.jpg');
     if (!fs.existsSync(f)) return send(res, 404, fail('Not found'));
-    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=86400' });
-    return res.end(fs.readFileSync(f));
+    const bytes = readImage(f);
+    writeHead(res, 200, { 'Content-Type': 'image/jpeg', 'Content-Length': String(bytes.length), 'Cache-Control': 'public, max-age=86400' });
+    return res.end(bytes);
   }
   if (!p.startsWith('/api/')) return send(res, 404, fail('Not found'));
   const r = p.slice(4);
@@ -103,7 +163,7 @@ async function route(req, res) {
     limiter.hit(key);
     limiter.hit(`login-ip:${ip}`);
     const u = db.prepare('SELECT * FROM users WHERE email=?').get(body.email || '');
-    if (!u || hash(body.password || '', u.salt) !== u.pass) return send(res, 200, fail('Invalid email or password'));
+    if (!u || !passwordMatches(u, body.password)) return send(res, 200, fail('Invalid email or password'));
     limiter.reset(key);
     const token = issueToken(u.id);
     return send(res, 200, ok(userJson(u, token), 'Login done successfully'));
@@ -220,6 +280,22 @@ async function route(req, res) {
   return send(res, 404, fail('Not found'));
 }
 
-const server = http.createServer((req, res) => route(req, res).catch((e) => { console.error(e); send(res, 500, fail('Server error')); }));
+const server = http.createServer((req, res) => {
+  res.requestId = requestId(req);
+  const started = process.hrtime.bigint();
+  res.on('finish', () => {
+    if (!LOG_REQUESTS) return;
+    const ms = Number(process.hrtime.bigint() - started) / 1e6;
+    console.log(JSON.stringify({
+      level: 'info', msg: 'request', id: res.requestId, method: req.method,
+      path: String(req.url || '').split('?')[0], status: res.statusCode, ms: Math.round(ms * 10) / 10,
+    }));
+  });
+  route(req, res).catch((e) => { console.error(e); send(res, 500, fail('Server error')); });
+});
 if (require.main === module) server.listen(process.env.PORT || 3000, () => console.log('shop-api on', process.env.PORT || 3000));
 module.exports = server;
+// exported for the tests
+server.pruneUserTokens = pruneUserTokens;
+server.MAX_TOKENS_PER_USER = MAX_TOKENS_PER_USER;
+server.imageCache = imageCache;
