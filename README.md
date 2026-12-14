@@ -28,6 +28,16 @@ npm test           # end-to-end API test, uses an in-memory database
 
 To reset the data, stop the server and delete `data.sqlite`. Products are reseeded on the next start.
 
+## Verification
+
+Checked locally on Node 22.23.5:
+
+- `npm test`: the end-to-end API test passes ("all tests passed").
+- `node --check` on `server.js`, `db.js` and `test.js`: no syntax errors.
+- The live demo at `https://shop-api-rtk0.onrender.com/` answered today (its normal JSON 404 on `/api/`, which is what that path returns without a route).
+
+Not checked: a run against the hosted demo after the free tier wakes up, and the Render deploy itself. The workflow in `.github/workflows/ci.yml` runs `npm test` on Node 22 for the first time on the next push.
+
 ## Use with the Flutter app
 
 The app reads its base URL from a compile-time define. Keep the trailing slash.
