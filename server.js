@@ -5,6 +5,30 @@ const path = require('node:path');
 const PAY = { 1: 'Cash', 2: 'Online payment' };
 const payName = (v) => PAY[v] || String(v || 'Cash');
 const db = require('./db');
+const { createLimiter, LOGIN_PER_KEY, LOGIN_PER_IP, REGISTER_PER_IP } = require('./rate_limit');
+
+const limiter = createLimiter();
+
+// Tokens live long enough that ordinary use never notices them expiring, but
+// they are not permanent: a leaked token stops working eventually, and a user
+// gets one live token instead of one per sign-in.
+const TOKEN_TTL_DAYS = Number(process.env.TOKEN_TTL_DAYS || 90);
+const tokenExpired = (issuedAt) => {
+  if (!issuedAt) return false; // rows written before issued_at existed
+  const age = Date.now() - Date.parse(issuedAt);
+  return Number.isFinite(age) && age > TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000;
+};
+function issueToken(userId) {
+  db.prepare('DELETE FROM tokens WHERE user_id=?').run(userId);
+  const token = crypto.randomBytes(32).toString('hex');
+  db.prepare('INSERT INTO tokens(token,user_id,issued_at) VALUES(?,?,?)').run(token, userId, new Date().toISOString());
+  return token;
+}
+const clientIp = (req) => (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+const tooMany = (res, retryAfter) => {
+  res.setHeader('Retry-After', String(retryAfter));
+  return send(res, 429, fail('Too many attempts. Try again later.'));
+};
 
 const ok = (data, message = null) => ({ status: true, message, data });
 const fail = (message) => ({ status: false, message, data: null });
@@ -56,28 +80,40 @@ async function route(req, res) {
   const body = ['POST', 'PUT', 'DELETE'].includes(req.method) ? await readBody(req) : {};
 
   if (req.method === 'POST' && r === '/register') {
+    const ipKey = `register:${clientIp(req)}`;
+    const regLimit = limiter.check(ipKey, REGISTER_PER_IP);
+    if (!regLimit.allowed) return tooMany(res, regLimit.retryAfter);
+    limiter.hit(ipKey);
     const { name, email, phone, password } = body;
     if (!name || !email || !password) return send(res, 200, fail('Name, email and password are required'));
     if (db.prepare('SELECT 1 FROM users WHERE email=?').get(email)) return send(res, 200, fail('The email has already been taken.'));
     const salt = crypto.randomBytes(8).toString('hex');
     const info = db.prepare('INSERT INTO users(name,email,phone,pass,salt) VALUES(?,?,?,?,?)').run(name, email, phone || '', hash(password, salt), salt);
-    const token = crypto.randomBytes(32).toString('hex');
-    db.prepare('INSERT INTO tokens VALUES(?,?)').run(token, Number(info.lastInsertRowid));
+    const token = issueToken(Number(info.lastInsertRowid));
     const u = db.prepare('SELECT * FROM users WHERE id=?').get(Number(info.lastInsertRowid));
     return send(res, 200, ok(userJson(u, token), 'Registration done successfully'));
   }
   if (req.method === 'POST' && r === '/login') {
+    const ip = clientIp(req);
+    const key = `login:${ip}:${String(body.email || '').toLowerCase()}`;
+    for (const [k, max] of [[key, LOGIN_PER_KEY], [`login-ip:${ip}`, LOGIN_PER_IP]]) {
+      const limit = limiter.check(k, max);
+      if (!limit.allowed) return tooMany(res, limit.retryAfter);
+    }
+    limiter.hit(key);
+    limiter.hit(`login-ip:${ip}`);
     const u = db.prepare('SELECT * FROM users WHERE email=?').get(body.email || '');
     if (!u || hash(body.password || '', u.salt) !== u.pass) return send(res, 200, fail('Invalid email or password'));
-    const token = crypto.randomBytes(32).toString('hex');
-    db.prepare('INSERT INTO tokens VALUES(?,?)').run(token, u.id);
+    limiter.reset(key);
+    const token = issueToken(u.id);
     return send(res, 200, ok(userJson(u, token), 'Login done successfully'));
   }
 
   // public reads (the original API served these without a login too)
   const tok = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-  const t = tok && db.prepare('SELECT user_id FROM tokens WHERE token=?').get(tok);
-  const uid = t ? t.user_id : null;
+  const t = tok && db.prepare('SELECT user_id, issued_at FROM tokens WHERE token=?').get(tok);
+  if (t && tokenExpired(t.issued_at)) db.prepare('DELETE FROM tokens WHERE token=?').run(tok);
+  const uid = t && !tokenExpired(t.issued_at) ? t.user_id : null;
   const need = () => { if (!uid) { send(res, 401, fail('Unauthenticated')); return false; } return true; };
 
   if (req.method === 'GET' && r === '/home') {
@@ -108,7 +144,10 @@ async function route(req, res) {
   if (req.method === 'GET' && r === '/profile') return send(res, 200, ok(userJson(db.prepare('SELECT * FROM users WHERE id=?').get(uid), tok)));
   if (req.method === 'PUT' && r === '/update-profile') {
     const u = db.prepare('SELECT * FROM users WHERE id=?').get(uid);
-    db.prepare('UPDATE users SET name=?, phone=?, email=? WHERE id=?').run(body.name || u.name, body.phone || u.phone, body.email || u.email, uid);
+    const email = body.email || u.email;
+    const taken = db.prepare('SELECT id FROM users WHERE email=? AND id<>?').get(email, uid);
+    if (taken) return send(res, 200, fail('The email has already been taken.'));
+    db.prepare('UPDATE users SET name=?, phone=?, email=? WHERE id=?').run(body.name || u.name, body.phone || u.phone, email, uid);
     return send(res, 200, ok(userJson(db.prepare('SELECT * FROM users WHERE id=?').get(uid), tok), 'Profile updated'));
   }
   if (req.method === 'POST' && r === '/logout') {

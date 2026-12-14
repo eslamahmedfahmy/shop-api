@@ -1,0 +1,416 @@
+openapi: 3.0.3
+info:
+  title: shop-api
+  version: 1.0.0
+  description: |
+    Small ShopApp-compatible API (Node + SQLite) for the e_commerce-app Flutter client.
+
+    Every JSON response has the same envelope: `{ "status": true|false, "message": string|null, "data": ... }`.
+    Business failures (bad login, empty cart, taken email) answer **HTTP 200** with `status: false`, exactly
+    like the original API the client was written against. Only transport-level problems use 4xx/5xx:
+    a missing or invalid token on a protected route is **401**, an unknown path is **404**, and too many
+    credential attempts is **429** with a `Retry-After` header.
+
+    Send the token from `login`/`register` as-is in the `Authorization` header (no `Bearer` prefix needed).
+servers:
+  - url: https://shop-api-rtk0.onrender.com
+    description: hosted demo (free tier, sleeps after ~15 min idle)
+  - url: http://localhost:3000
+    description: local
+tags:
+  - name: auth
+  - name: catalog
+  - name: favorites
+  - name: cart
+  - name: orders
+  - name: profile
+components:
+  securitySchemes:
+    token:
+      type: apiKey
+      in: header
+      name: Authorization
+  schemas:
+    Envelope:
+      type: object
+      required: [status, message, data]
+      properties:
+        status: { type: boolean }
+        message: { type: string, nullable: true }
+        data: { nullable: true }
+    User:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        name: { type: string, example: Eslam Demo }
+        email: { type: string, example: demo@example.com }
+        phone: { type: string, example: '01000000000' }
+        image: { type: string, example: 'https://ui-avatars.com/api/?name=Eslam%20Demo' }
+        points: { type: number, example: 0 }
+        credit: { type: number, example: 0 }
+        token: { type: string, example: 3c7c593c42bbf707e3d4ebdb26f2d4941d6f79b0df651d403872c33d427e31c0 }
+    Product:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        price: { type: number, example: 1200 }
+        old_price: { type: number, example: 1500 }
+        discount: { type: integer, example: 20 }
+        image: { type: string, example: 'http://localhost:3000/images/product-1.jpg' }
+        name: { type: string, example: Wireless Headphones }
+        description: { type: string, example: Over-ear Bluetooth headphones with 30 hour battery. }
+        images:
+          type: array
+          items: { type: string }
+        in_favorites: { type: boolean, example: false }
+        in_cart: { type: boolean, example: false }
+    Page:
+      type: object
+      properties:
+        current_page: { type: integer, example: 1 }
+        data: { type: array, items: {} }
+        first_page_url: { type: string, example: '' }
+        from: { type: integer, example: 1 }
+        last_page: { type: integer, example: 1 }
+        last_page_url: { type: string, example: '' }
+        next_page_url: { type: string, nullable: true, example: null }
+        path: { type: string, example: '' }
+        per_page: { type: integer, example: 100 }
+        prev_page_url: { type: string, nullable: true, example: null }
+        to: { type: integer, example: 5 }
+        total: { type: integer, example: 5 }
+    CartItem:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        quantity: { type: integer, example: 2 }
+        product: { $ref: '#/components/schemas/Product' }
+    Cart:
+      type: object
+      properties:
+        cart_items:
+          type: array
+          items: { $ref: '#/components/schemas/CartItem' }
+        sub_total: { type: number, example: 2400 }
+        total: { type: number, example: 2400 }
+paths:
+  /:
+    get:
+      summary: Liveness check
+      tags: [catalog]
+      responses:
+        '200':
+          description: The service answers.
+          content:
+            application/json:
+              example: { status: true, message: shop-api running, data: null }
+  /images/{name}.jpg:
+    get:
+      summary: Seed image (product, banner or category)
+      tags: [catalog]
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema: { type: string, example: product-1 }
+      responses:
+        '200': { description: JPEG bytes, content: { image/jpeg: {} } }
+        '404': { description: No such image, content: { application/json: { example: { status: false, message: Not found, data: null } } } }
+  /api/register:
+    post:
+      summary: Create an account
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example: { name: Eslam Demo, email: demo@example.com, phone: '01000000000', password: pw123456 }
+      responses:
+        '200':
+          description: Created (status false when the email is taken or a field is missing).
+          content:
+            application/json:
+              example:
+                status: true
+                message: Registration done successfully
+                data: { id: 1, name: Eslam Demo, email: demo@example.com, phone: '01000000000', image: 'https://ui-avatars.com/api/?name=Eslam%20Demo', points: 0, credit: 0, token: 3c7c593c42bbf707e3d4ebdb26f2d4941d6f79b0df651d403872c33d427e31c0 }
+        '429': { description: Too many registrations from this address in the window. }
+  /api/login:
+    post:
+      summary: Sign in and get a token
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example: { email: demo@example.com, password: pw123456 }
+      responses:
+        '200':
+          description: A user with a token, or status false with "Invalid email or password".
+          content:
+            application/json:
+              examples:
+                ok:
+                  value: { status: true, message: Login done successfully, data: { id: 1, name: Eslam Demo, email: demo@example.com, phone: '01000000000', image: 'https://ui-avatars.com/api/?name=Eslam%20Demo', points: 0, credit: 0, token: 3c7c593c42bbf707e3d4ebdb26f2d4941d6f79b0df651d403872c33d427e31c0 } }
+                bad:
+                  value: { status: false, message: Invalid email or password, data: null }
+        '429': { description: Ten wrong attempts for this address and email in 15 minutes. Retry-After is set. }
+  /api/logout:
+    post:
+      summary: Invalidate the token used for this call
+      tags: [auth]
+      security: [{ token: [] }]
+      responses:
+        '200':
+          content:
+            application/json:
+              example: { status: true, message: Logged out successfully, data: { id: 1, token: 3c7c593c42bbf707e3d4ebdb26f2d4941d6f79b0df651d403872c33d427e31c0 } }
+        '401': { description: Missing or unknown token. }
+  /api/home:
+    get:
+      summary: Banners and the product grid
+      tags: [catalog]
+      description: The token is optional; with one, each product reports in_favorites and in_cart.
+      responses:
+        '200':
+          content:
+            application/json:
+              example:
+                status: true
+                message: null
+                data:
+                  banners: [{ id: 1, image: 'http://localhost:3000/images/banner-1.jpg' }]
+                  ad: ''
+                  products: [{ id: 1, price: 1200, old_price: 1500, discount: 20, image: 'http://localhost:3000/images/product-1.jpg', name: Wireless Headphones, description: Over-ear Bluetooth headphones with 30 hour battery., images: ['http://localhost:3000/images/product-1.jpg'], in_favorites: false, in_cart: false }]
+  /api/categories:
+    get:
+      summary: All categories
+      tags: [catalog]
+      responses:
+        '200':
+          content:
+            application/json:
+              example: { status: true, message: null, data: { current_page: 1, data: [{ id: 1, name: Electronics, image: 'http://localhost:3000/images/category-1.jpg' }], per_page: 100, total: 5 } }
+  /api/categories/{id}:
+    get:
+      summary: Products in one category
+      tags: [catalog]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer, example: 1 }
+      responses:
+        '200':
+          content:
+            application/json:
+              example: { status: true, message: null, data: { current_page: 1, data: [{ id: 1, name: Wireless Headphones, price: 1200, in_favorites: false, in_cart: false }], total: 4 } }
+  /api/products/{id}:
+    get:
+      summary: One product
+      tags: [catalog]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer, example: 2 }
+      responses:
+        '200':
+          content:
+            application/json:
+              examples:
+                ok:
+                  value: { status: true, message: null, data: { id: 2, name: Smart Watch, description: Fitness tracker with heart rate and sleep tracking., price: 2500, old_price: 3000, discount: 17, images: ['http://localhost:3000/images/product-2.jpg'], in_favorites: false, in_cart: false } }
+                missing:
+                  value: { status: false, message: Product not found, data: null }
+  /api/products/search:
+    post:
+      summary: Search by name or description
+      tags: [catalog]
+      requestBody:
+        content:
+          application/json:
+            example: { text: lamp }
+      responses:
+        '200':
+          content:
+            application/json:
+              example: { status: true, message: null, data: { current_page: 1, data: [{ id: 8, name: Desk Lamp, price: 350 }, { id: 9, name: Floor Lamp, price: 800 }], total: 2 } }
+  /api/favorites:
+    get:
+      summary: The signed-in user's favorites
+      tags: [favorites]
+      security: [{ token: [] }]
+      responses:
+        '200':
+          content:
+            application/json:
+              example: { status: true, message: null, data: { data: [{ id: 1, product: { id: 1, name: Wireless Headphones, in_favorites: true } }], total: 1 } }
+        '401': { description: Missing or unknown token. }
+    post:
+      summary: Toggle a product in favorites
+      tags: [favorites]
+      security: [{ token: [] }]
+      requestBody:
+        content:
+          application/json:
+            example: { product_id: 1 }
+      responses:
+        '200':
+          content:
+            application/json:
+              examples:
+                added: { value: { status: true, message: Added successfully, data: { id: 1, product: { id: 1, in_favorites: true } } } }
+                removed: { value: { status: true, message: Removed successfully, data: { id: 1, product: { id: 1, in_favorites: false } } } }
+                missing: { value: { status: false, message: Product not found, data: null } }
+  /api/carts:
+    get:
+      summary: The cart and its totals
+      tags: [cart]
+      security: [{ token: [] }]
+      responses:
+        '200':
+          content:
+            application/json:
+              example: { status: true, message: null, data: { cart_items: [{ id: 1, quantity: 2, product: { id: 1, name: Wireless Headphones, in_cart: true } }], sub_total: 2400, total: 2400 } }
+    post:
+      summary: Toggle a product in the cart
+      tags: [cart]
+      security: [{ token: [] }]
+      requestBody:
+        content:
+          application/json:
+            example: { product_id: 1 }
+      responses:
+        '200':
+          content:
+            application/json:
+              examples:
+                added: { value: { status: true, message: Added successfully, data: { id: 1, quantity: 1, product: { id: 1, in_cart: true } } } }
+                removed: { value: { status: true, message: Removed successfully, data: { id: 1, quantity: 0, product: { id: 1, in_cart: false } } } }
+  /api/carts/{cartItemId}:
+    put:
+      summary: Set the quantity of a cart item
+      tags: [cart]
+      security: [{ token: [] }]
+      parameters:
+        - in: path
+          name: cartItemId
+          required: true
+          description: The cart item id (the `id` inside cart_items), not the product id.
+          schema: { type: integer, example: 1 }
+      requestBody:
+        content:
+          application/json:
+            example: { quantity: 3 }
+      responses:
+        '200':
+          content:
+            application/json:
+              example: { status: true, message: Cart updated, data: { cart: { id: 1, quantity: 3, product: { id: 1 } }, sub_total: 3600, total: 3600 } }
+    delete:
+      summary: Remove a cart item
+      tags: [cart]
+      security: [{ token: [] }]
+      parameters:
+        - in: path
+          name: cartItemId
+          required: true
+          schema: { type: integer, example: 1 }
+      responses:
+        '200':
+          content:
+            application/json:
+              example: { status: true, message: Deleted successfully, data: { cart_items: [], sub_total: 0, total: 0 } }
+  /api/orders:
+    post:
+      summary: Turn the cart into an order
+      tags: [orders]
+      security: [{ token: [] }]
+      requestBody:
+        content:
+          application/json:
+            example: { address_id: 35, payment_method: 1, use_points: false }
+      responses:
+        '200':
+          content:
+            application/json:
+              examples:
+                created: { value: { status: true, message: Order added successfully, data: { payment_method: Cash, cost: 1450, vat: 0, discount: 0, points: 0, total: 1450, id: 1 } } }
+                empty: { value: { status: false, message: Cart is empty, data: null } }
+    get:
+      summary: The signed-in user's orders
+      tags: [orders]
+      security: [{ token: [] }]
+      responses:
+        '200':
+          content:
+            application/json:
+              example: { status: true, message: null, data: { data: [{ id: 1, total: 1450, date: '2026-12-14', status: New }], total: 1 } }
+  /api/orders/{id}/cancel:
+    get:
+      summary: Cancel an order
+      tags: [orders]
+      security: [{ token: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer, example: 1 }
+      responses:
+        '200':
+          content:
+            application/json:
+              examples:
+                cancelled: { value: { status: true, message: Order cancelled, data: { id: 1, cost: 1450, vat: 0, discount: 0, points: 0, total: 1450, payment_method: Cash, status: Cancelled } } }
+                missing: { value: { status: false, message: Order not found, data: null } }
+  /api/profile:
+    get:
+      summary: The signed-in user
+      tags: [profile]
+      security: [{ token: [] }]
+      responses:
+        '200':
+          content:
+            application/json:
+              example: { status: true, message: null, data: { id: 1, name: Eslam Demo, email: demo@example.com, phone: '01000000000', image: 'https://ui-avatars.com/api/?name=Eslam%20Demo', points: 0, credit: 0 } }
+  /api/update-profile:
+    put:
+      summary: Update name, phone and email
+      tags: [profile]
+      security: [{ token: [] }]
+      requestBody:
+        content:
+          application/json:
+            example: { name: Eslam Demo 2, phone: '01000000001', email: demo@example.com }
+      responses:
+        '200':
+          content:
+            application/json:
+              examples:
+                updated: { value: { status: true, message: Profile updated, data: { id: 1, name: Eslam Demo 2, email: demo@example.com, phone: '01000000001' } } }
+                taken: { value: { status: false, message: The email has already been taken., data: null } }
+  /api/notifications:
+    get:
+      summary: Notifications (always empty in this demo)
+      tags: [profile]
+      security: [{ token: [] }]
+      responses:
+        '200':
+          content:
+            application/json:
+              example: { status: true, message: null, data: { data: [], total: 0 } }
+  /api/complaints:
+    post:
+      summary: Send a complaint
+      tags: [profile]
+      security: [{ token: [] }]
+      requestBody:
+        content:
+          application/json:
+            example: { name: A, phone: '1', email: a@example.com, message: The order arrived late. }
+      responses:
+        '200':
+          content:
+            application/json:
+              example: { status: true, message: Complaint sent, data: { id: 1, name: A, phone: '1', email: a@example.com, message: The order arrived late. } }
